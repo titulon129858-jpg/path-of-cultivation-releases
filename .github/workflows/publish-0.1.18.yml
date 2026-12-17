@@ -1,0 +1,105 @@
+name: Publish Android v0.1.18
+on:
+  push:
+    branches: ['publish/v0.1.18']
+    paths: ['.github/workflows/publish-0.1.18.yml']
+permissions:
+  contents: write
+concurrency:
+  group: path-release-v0.1.18
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'titulon129858-jpg/path-of-cultivation-releases'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: titulon129858-jpg/path-of-cultivation-releases
+      TARGET: '026ff589d17a9751a2d9965e3989410974f1dbe6'
+      STAGE: 'eb4626c7379933b61445adf819e4704e2854da20'
+      TAG: v0.1.18
+      BASE_SHA: '980bd1112bec26b6deb4800b25d5fa43ada15ee97a1fdc4678969c81a559b929'
+      BASE_SIZE: '140952522'
+      APK_SHA: '12e9511c1aeaaad06e05072eae18ff380c328074cbc69f4be174bf9373824889'
+      APK_SIZE: '140956618'
+      PATCH_SHA: 'bcbbef152b3e098cc7a6798dda7a619acd09c4cea6fa524e17293fd0a459ede8'
+      PATCH_SIZE: '16997'
+      CERT: 'a4ac07a11329307a2f948c3a441e88773acebb22b0dd5e009af721531885acc7'
+    steps:
+      - name: Fetch and verify signed inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          tags=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | .tag_name')
+          if grep -Fxq "$TAG" <<<"$tags"; then echo 'Release already exists'; exit 1; fi
+          FETCH=(curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 180 --retry 2)
+          "${FETCH[@]}" --max-filesize "$BASE_SIZE" "https://github.com/$GH_REPO/releases/download/v0.1.17/Path_of_Cultivation.apk" -o base.apk
+          "${FETCH[@]}" --max-filesize "$(( (PATCH_SIZE+2)/3*4 ))" "https://raw.githubusercontent.com/$GH_REPO/$STAGE/staging/$TAG/Path_from_18.pcd.b64" -o patch.b64
+          base64 -d patch.b64 > Path_from_18.pcd
+          test "$(wc -c <base.apk)" -eq "$BASE_SIZE"
+          test "$(wc -c <Path_from_18.pcd)" -eq "$PATCH_SIZE"
+          printf '%s  %s\n' "$BASE_SHA" base.apk "$PATCH_SHA" Path_from_18.pcd | sha256sum --strict -c
+      - name: Reconstruct and verify the signed APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, struct, json
+          E=os.environ; limit=320*1024*1024; written=0
+          def take(f,n):
+              b=f.read(n)
+              if len(b)!=n: raise ValueError('truncated data')
+              return b
+          with open('base.apk','rb') as base,open('Path_from_18.pcd','rb') as patch,open('Path_of_Cultivation.apk','xb') as out:
+              magic,bsize,tsize=struct.unpack('>IQQ',take(patch,20))
+              if magic!=0x50434431 or bsize!=int(E['BASE_SIZE']) or tsize!=int(E['APK_SIZE']) or not 0<tsize<=limit: raise ValueError('bad header')
+              for i in range(100001):
+                  op=take(patch,1)[0]
+                  if op==0:
+                      if written!=tsize or patch.read(1): raise ValueError('bad terminator')
+                      break
+                  if i==100000: raise ValueError('too many operations')
+                  if op==1:
+                      off,n=struct.unpack('>QI',take(patch,12))
+                      if off>bsize or n>bsize-off: raise ValueError('bad copy extent')
+                      base.seek(off); src=base
+                  elif op==2: n,=struct.unpack('>I',take(patch,4)); src=patch
+                  else: raise ValueError('bad opcode')
+                  if not 0<n<=tsize-written: raise ValueError('bad operation length')
+                  written+=n
+                  while n:
+                      k=min(n,1024*1024); out.write(take(src,k)); n-=k
+          root=f"https://github.com/{E['GH_REPO']}/releases/download/{E['TAG']}/"
+          doc={'packageName':'com.selen.pathcultivation','versionName':'0.1.18','versionCode':19,'size':int(E['APK_SIZE']),'sha256':E['APK_SHA'],'apk':root+'Path_of_Cultivation.apk','patches':[{'fromVersionCode':18,'baseSize':int(E['BASE_SIZE']),'baseSha256':E['BASE_SHA'],'size':int(E['PATCH_SIZE']),'sha256':E['PATCH_SHA'],'url':root+'Path_from_18.pcd'}]}
+          with open('update.json','x') as out: json.dump(doc,out,separators=(',',':')); out.write('\n')
+          PY
+          printf '%s  Path_of_Cultivation.apk\n' "$APK_SHA" | sha256sum --strict -c
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --retry 2 https://dl.google.com/android/repository/build-tools_r35.0.1_linux.zip -o build-tools.zip
+          echo 'e009a9b188cfeb1d2b4c318ab5cb4f1ddc368861  build-tools.zip' | sha1sum --strict -c
+          unzip -q build-tools.zip -d pinned-tools
+          signer=pinned-tools/android-15/apksigner
+          test -x "$signer"
+          cert=$("$signer" verify --print-certs Path_of_Cultivation.apk | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p')
+          test "$cert" = "$CERT"
+      - name: Validate release assets before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" Path_of_Cultivation.apk Path_from_18.pcd update.json --repo "$GH_REPO" --draft --target "$TARGET" --title 'Путь культивации 0.1.18 — плавная камера' --notes 'Камера плавно следует за персонажем с лёгким упреждением, сдвигая готовую сцену без лишней пересборки. Чуть более крупный кадр для запаса по краям. Тест на мобильном стенде; проверка Xiaomi впереди. Патч с 0.1.17.'
+          id=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name==\"$TAG\" and .draft) | .id")
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh api "repos/$GH_REPO/releases/$id/assets" > assets.json
+          for f in Path_of_Cultivation.apk Path_from_18.pcd update.json; do
+            sha=$(sha256sum "$f" | cut -d' ' -f1)
+            jq -e --arg f "$f" --arg d "sha256:$sha" --argjson n "$(wc -c <"$f")" '[.[] | select(.name==$f and .state=="uploaded" and .size==$n and .digest==$d)] | length==1' assets.json >/dev/null
+          done
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --latest
+          ROOT="https://github.com/$GH_REPO/releases"
+          curl -fsSL --retry 4 --retry-all-errors --max-time 45 "$ROOT/latest/download/update.json" | cmp - update.json
+          for f in Path_of_Cultivation.apk Path_from_18.pcd; do
+            local_hash=$(sha256sum "$f" | cut -d' ' -f1)
+            remote_hash=$(curl -fsSL --retry 3 --max-time 180 "$ROOT/download/$TAG/$f" | sha256sum | cut -d' ' -f1)
+            test "$remote_hash" = "$local_hash"
+          done
