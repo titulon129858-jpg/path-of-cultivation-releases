@@ -75,7 +75,10 @@ jobs:
           with open('update.json','x') as out: json.dump(doc,out,separators=(',',':')); out.write('\n')
           PY
           printf '%s  Path_of_Cultivation.apk\n' "$APK_SHA" | sha256sum --strict -c
-          signer=$(find "${ANDROID_HOME:?}/build-tools" -name apksigner -type f | sort -V | tail -1)
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --retry 2 https://dl.google.com/android/repository/build-tools_r35.0.1_linux.zip -o build-tools.zip
+          echo 'e009a9b188cfeb1d2b4c318ab5cb4f1ddc368861  build-tools.zip' | sha1sum --strict -c
+          unzip -q build-tools.zip -d pinned-tools
+          signer=pinned-tools/android-15/apksigner
           test -x "$signer"
           cert=$("$signer" verify --print-certs Path_of_Cultivation.apk | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p')
           test "$cert" = "$CERT"
