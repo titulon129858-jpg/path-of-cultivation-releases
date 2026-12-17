@@ -21,7 +21,8 @@ jobs:
             https://downloader.disk.yandex.ru/*|https://downloader.disk.yandex.com/*|https://downloader.dst.yandex.ru/*|https://downloader.dst.yandex.com/*) ;;
             *) exit 1 ;;
           esac
-          curl -fsS --retry 2 --max-time 240 "$href" -o Path_of_Cultivation.apk
+          curl -fsSL --proto-redir =https --retry 2 --max-time 240 "$href" -o Path_of_Cultivation.apk
+          stat -c 'APK bytes: %s' Path_of_Cultivation.apk
           curl -fsS --retry 2 --max-time 60 'https://raw.githubusercontent.com/titulon129858-jpg/path-of-cultivation-releases/026ff589d17a9751a2d9965e3989410974f1dbe6/updates/Path_from_12_to_13.pcd' -o Path_from_12.pcd
           printf '%s  %s\n' '876c87644a55a82c7bfc7b5dc2aabc0c8822cbf7b9f9be285a07029c9ce70fac' Path_of_Cultivation.apk '5f6b42a581eeeffbb07742ad6ab7a6a687192947b6075b2f4876053b5f2fe0ef' Path_from_12.pcd | sha256sum --check
           curl -fsS --retry 2 --max-time 60 'https://raw.githubusercontent.com/titulon129858-jpg/path-of-cultivation-releases/026ff589d17a9751a2d9965e3989410974f1dbe6/updates/update.json' | jq -ce 'select(.versionCode == 13 and .sha256 == "876c87644a55a82c7bfc7b5dc2aabc0c8822cbf7b9f9be285a07029c9ce70fac" and .patches[0].sha256 == "5f6b42a581eeeffbb07742ad6ab7a6a687192947b6075b2f4876053b5f2fe0ef") | .apk="https://github.com/titulon129858-jpg/path-of-cultivation-releases/releases/download/v0.1.12/Path_of_Cultivation.apk" | .patches[0].url="https://github.com/titulon129858-jpg/path-of-cultivation-releases/releases/download/v0.1.12/Path_from_12.pcd"' > update.json
